@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6.0.3
       - run: sudo apt-get update && sudo apt-get install -y libclang-dev clang
       - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy,llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
@@ -33,7 +33,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_INCREMENTAL: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6.0.3
       - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy,llvm-tools-preview
       - run: rustup toolchain install 1.97.1 --profile minimal
       - uses: Swatinem/rust-cache@v2
