@@ -1,0 +1,27 @@
+[server]
+host = "127.0.0.1"
+port = 3000
+shutdown_timeout_secs = 45
+
+[log]
+level = "warn"
+
+[health]
+path = "/health"
+detailed = true
+
+[jobs]
+backend = "memory"
+workers = 0
+
+[rocksdb]
+path = "loam-lab/notebook"
+column_families = ["census", "ledger", "events"]
+cache = true
+cache_ttl_secs = 2
+sessions = true
+max_scan_bytes = 65536
+sync_writes = true
+
+[security.csrf]
+enabled = true
