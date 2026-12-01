@@ -20,10 +20,8 @@ class Console:
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(cookies)
         )
-        self.token = re.search(
-            r'<meta name="csrf-token" content="([^"]+)"',
-            self.request("/").decode(),
-        )[1]
+        self.html = self.request("/").decode()
+        self.token = re.search(r'<meta name="csrf-token" content="([^"]+)"', self.html)[1]
 
     def request(self, path, body=None):
         headers = {"Accept": "application/json"}
@@ -86,6 +84,13 @@ class Console:
     def drop(self, plot, amount=1):
         result = self.act("drop", plot=plot, amount=amount)
         return list(range(result["first"], result["first"] + amount))
+
+
+def check_asset(url, page, attribute, mime, marker):
+    path = re.search(rf'{attribute}="(/static/[^"]+)"', page)[1]
+    with urllib.request.urlopen(url.rstrip("/") + path, timeout=5) as response:
+        assert mime in response.headers.get_content_type(), path
+        assert marker in response.read(), path
 
 
 def pair(frame):
@@ -160,6 +165,8 @@ def frost_and_drift(console):
 
 
 def local_features(console):
+    check_asset(console.url, console.html, "href", "text/css", b".masthead")
+    check_asset(console.url, console.html, "src", "javascript", b"EventSource")
     a, _ = pair(console.restart(ship_every=30))
     first = console.drop(a, 28)
     console.act("ship", plot=a)
@@ -177,7 +184,10 @@ def local_features(console):
     assert console.read("/api/notebook/audit")["counted_at_ms"] > first_audit["counted_at_ms"]
     console.request("/api/notebook/view", {"view": "owners"})
     assert console.read("/api/notebook/view")["view"] == "owners"
-    archive = console.request("/notebook/download")
+    with console.opener.open(console.url + "/notebook/download", timeout=10) as download:
+        assert download.headers.get_content_type() == "application/gzip"
+        assert download.headers.get_filename() == "loam-notebook.tar.gz"
+        archive = download.read()
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as checkpoint:
         assert "notebook/CURRENT" in checkpoint.getnames()
     print("Census pages, cache expiry, sessions, soil and checkpoint passed.", flush=True)
@@ -247,6 +257,9 @@ def held_open_report(console, url):
                 raise
             time.sleep(0.15)
     assert baseline["as_of_open_ms"] > 0 and baseline["census"]["tick"] > 0
+    with urllib.request.urlopen(url.rstrip("/") + "/", timeout=5) as response:
+        page = response.read().decode()
+    check_asset(url, page, "src", "javascript", b"/api/report")
     plot = next(item["plot"] for item in console.frame()["plots"] if item["ready"])
     added = console.drop(plot)
     assert set(added) <= set(console.leaves(plot))

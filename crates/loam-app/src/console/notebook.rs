@@ -1,22 +1,18 @@
 //! Standalone `RocksDB` notebook and the read-only naturalist view.
 
-use std::convert::Infallible;
+use std::io::Seek as _;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
 use autumn_plugin_rocksdb::{AccessMode, RocksDb, RocksDbError, RocksDbPlugin};
 use autumn_web::config::{AutumnConfig, ConfigError, ConfigLoader, TomlEnvConfigLoader};
+use autumn_web::download::Download;
 use autumn_web::prelude::*;
-use axum::body::Body;
-use axum::extract::State;
-use axum::http::header;
-use axum::response::{Html, Response};
-use futures::StreamExt as _;
 use serde_json::{Value, json};
-use tokio_util::io::ReaderStream;
 
 use super::routes::internal;
 use super::world::{ACTIVE, CENSUS, RunId, now_ms};
+use super::{browser_app, views};
 
 const VERSION: &[u8] = b"1";
 const KEY: &[u8] = b"schema_version";
@@ -54,50 +50,30 @@ pub(super) async fn check_schema(db: &RocksDb) -> Result<()> {
 
 #[get("/notebook/download")]
 #[public]
-pub(super) async fn download(db: RocksDb) -> AutumnResult<Response> {
+pub(super) async fn download(db: RocksDb) -> AutumnResult<Download> {
     let temp = tempfile::tempdir().map_err(AutumnError::internal_server_error)?;
-    let checkpoint = temp.path().join("notebook");
-    db.checkpoint(&checkpoint)
+    db.checkpoint(temp.path().join("notebook"))
         .await
         .map_err(RocksDbError::into_autumn)?;
-    let archive = temp.path().join("loam-notebook.tar.gz");
-    let file = archive.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let output = std::fs::File::create(file)?;
+    let archive = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+        // The anonymous archive lives only as long as the download's open file.
+        let output = tempfile::tempfile()?;
         let zip = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
         let mut tar = tar::Builder::new(zip);
-        tar.append_dir_all("notebook", checkpoint)?;
-        tar.into_inner()?.finish()?;
-        Ok(())
+        tar.append_dir_all("notebook", temp.path().join("notebook"))?;
+        let mut archive = tar.into_inner()?.finish()?;
+        archive.rewind()?;
+        Ok(archive)
     })
     .await
     .map_err(AutumnError::internal_server_error)?
-    .map_err(internal)?;
-    let input = tokio::fs::File::open(archive)
-        .await
-        .map_err(AutumnError::internal_server_error)?;
+    .map_err(AutumnError::internal_server_error)?;
 
-    let stream = futures::stream::unfold(
-        (ReaderStream::new(input), temp),
-        |(mut reader, temp)| async move {
-            let next = reader.next().await?;
-            Some((next, (reader, temp)))
-        },
-    );
-    let mut response = Response::new(Body::from_stream(stream));
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        "application/gzip"
-            .parse()
-            .map_err(AutumnError::internal_server_error)?,
-    );
-    response.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        "attachment; filename=loam-notebook.tar.gz"
-            .parse()
-            .map_err(AutumnError::internal_server_error)?,
-    );
-    Ok(response)
+    Ok(
+        Download::from_async_read(tokio::fs::File::from_std(archive))
+            .filename("loam-notebook.tar.gz")
+            .content_type("application/gzip"),
+    )
 }
 
 struct ReaderConfig(u16);
@@ -117,7 +93,7 @@ struct FixedReport(Value);
 pub(super) async fn naturalist() -> Result<()> {
     let port = std::env::var("LOAM_NATURALIST_PORT").map_or(Ok(3001), |value| value.parse())?;
     Box::pin(
-        autumn_web::app()
+        browser_app()
             .with_config_loader(ReaderConfig(port))
             .plugin(plugin(&super::lab_root(), true))
             .on_startup(|state| async move {
@@ -160,7 +136,7 @@ pub(super) async fn naturalist() -> Result<()> {
                 ));
                 Ok(())
             })
-            .routes(routes![report, report_page, report_script])
+            .routes(routes![report, report_page])
             .run(),
     )
     .await;
@@ -181,28 +157,6 @@ async fn report(State(state): State<AppState>) -> AutumnResult<Json<Value>> {
 
 #[get("/")]
 #[public]
-async fn report_page() -> Result<Html<&'static str>, Infallible> {
-    Ok(Html(
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>Loam · Naturalist</title>
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <main><h1>Naturalist’s notebook</h1><p id="stamp">Reading the open snapshot…</p><pre id="data"></pre></main>
-    <script src="/report.js" defer></script></html>"#,
-    ))
-}
-
-#[get("/report.js")]
-#[public]
-async fn report_script() -> impl axum::response::IntoResponse {
-    (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        r"
-fetch('/api/report').then(r => r.json()).then(report => {
-    document.querySelector('#stamp').textContent = 'As of open · ' + new Date(report.as_of_open_ms).toLocaleString();
-    document.querySelector('#data').textContent = JSON.stringify(report.census, null, 2);
-}).catch(() => { document.querySelector('#stamp').textContent = 'The notebook could not be read.'; });
-",
-    )
+async fn report_page() -> Markup {
+    views::naturalist()
 }
