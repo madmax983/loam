@@ -1,0 +1,56 @@
+# The console writes one copy under each host's working directory.
+[server]
+host = "127.0.0.1"
+port = {{port}}
+shutdown_timeout_secs = 30
+
+[log]
+level = "warn"
+
+[health]
+path = "/health"
+detailed = true
+
+[tenancy]
+enabled = true
+source = "header"
+header_trust = "any_client"
+
+[security.csrf]
+enabled = false
+
+[session]
+backend = "memory"
+allow_memory_in_production = true
+
+[jobs]
+backend = "memory"
+workers = 0
+
+[database]
+url = "sqlite://../shared/control.sqlite"
+pool_size = 2
+
+[rocksdb_fleet]
+mode = "{{mode}}"
+root = "./plots"
+create_on_demand = true
+restore_missing = true
+max_open = 96
+idle_close_secs = 12
+ship_every_secs = {{ship_every}}
+max_resident_bytes = 16777216
+shared_write_buffer_bytes = 16777216
+shared_cache_bytes = 33554432
+
+[rocksdb_fleet.engine]
+column_families = ["litter", "drift"]
+write_buffer_bytes = 262144
+max_open_files = 64
+compression = "zstd"
+timeout_ms = 2000
+
+[rocksdb_fleet.ownership]
+owner = "{{owner}}"
+slots = ["{{slots}}"]
+lease_secs = 6
