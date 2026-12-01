@@ -9,6 +9,7 @@ mod recovery;
 mod replica;
 mod routes;
 mod run;
+mod views;
 mod world;
 
 use std::path::{Path, PathBuf};
@@ -67,18 +68,26 @@ fn run_directory(root: &Path, id: RunId) -> PathBuf {
     root.join("runs").join(format!("{:016x}", id.id))
 }
 
+fn browser_app() -> autumn_web::app::AppBuilder {
+    let app = autumn_web::app();
+    #[cfg(all(feature = "embed-assets", not(debug_assertions)))]
+    let app = {
+        static STATIC: autumn_web::include_dir::Dir<'static> = autumn_web::embed_static!();
+        app.embedded_static(&STATIC)
+    };
+    app
+}
+
 pub(super) async fn launch() {
     let root = lab_root();
     let task = Arc::new(tokio::sync::Mutex::new(None));
     let start_task = Arc::clone(&task);
     let stop_task = Arc::clone(&task);
     Box::pin(
-        autumn_web::app()
+        browser_app()
             .plugin(notebook::plugin(&root, false))
             .routes(routes![
                 routes::index,
-                routes::style,
-                routes::script,
                 routes::feed,
                 routes::state,
                 routes::action,

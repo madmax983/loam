@@ -8,17 +8,14 @@ use std::sync::Arc;
 use anyhow::Error;
 use autumn_plugin_rocksdb::{RocksDb, RocksDbResultExt as _};
 use autumn_web::prelude::*;
-use axum::{
-    extract::State,
-    http::header,
-    response::{Html, IntoResponse},
-};
+use autumn_web::sse::KeepAlive;
 use floor::Plot;
 use futures::{Stream, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::actions::Action;
+use super::views;
 use super::world::{CENSUS, EVENTS};
 use super::{Lab, Work, replica, run_directory};
 
@@ -35,29 +32,8 @@ fn lab(state: &AppState) -> AutumnResult<Arc<Lab>> {
 
 #[get("/")]
 #[public]
-pub(super) async fn index(token: CsrfToken) -> Html<String> {
-    Html(include_str!("index.html").replace("{{csrf}}", token.token()))
-}
-
-#[get("/loam.css")]
-#[public]
-pub(super) async fn style() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("loam.css"),
-    )
-}
-
-#[get("/loam.js")]
-#[public]
-pub(super) async fn script() -> impl IntoResponse {
-    (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        include_str!("loam.js"),
-    )
+pub(super) async fn index(token: CsrfToken) -> Markup {
+    views::observatory(token.token())
 }
 
 #[get("/api/state")]
@@ -94,7 +70,7 @@ pub(super) async fn feed(
             ))
         },
     );
-    Ok(Sse::new(events).keep_alive(axum::response::sse::KeepAlive::default()))
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
 #[post("/api/action")]
